@@ -25,6 +25,7 @@ import {
   ContentDataset,
   Edition,
   FeatureFlag,
+  PageReport,
 } from './entities/index.js';
 import { HttpError, isHttpError } from './errors.js';
 import { EditionsService } from './editions/editions.service.js';
@@ -35,6 +36,10 @@ import { PublicSearchService } from './public/public_search.service.js';
 import { seedDefaults } from './seed/seed-admin.js';
 import { SettingsService } from './settings/settings.service.js';
 import { UsersService } from './users/users.service.js';
+import { ReaderPushService } from './users/reader-push.service.js';
+import { createPageReportSubmissionGuard, PageReportsService } from './page_reports/page_reports.service.js';
+import { createUstadRequestGuard, ReaderUstadService, ustadBody, type UstadActor } from './ustad/reader_ustad.service.js';
+import { ReaderUstadAudioService, type UstadUploadLease } from './ustad/reader_ustad_audio.service.js';
 
 type AsyncRoute = (req: Request, res: Response) => Promise<unknown> | unknown;
 type StartupState = {
@@ -173,7 +178,7 @@ async function bootstrap() {
   app.use((req, res, next) => {
     res.header('Access-Control-Allow-Origin', '*');
     res.header('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Content-Type,Authorization,Range,If-Range');
+    res.header('Access-Control-Allow-Headers', 'Content-Type,Authorization,Range,If-Range,X-Reader-Device-Id');
     if (req.path.startsWith('/assets/')) {
       res.header('Access-Control-Expose-Headers', 'Content-Length,Content-Range,Accept-Ranges,ETag,Last-Modified');
     }
@@ -184,6 +189,9 @@ async function bootstrap() {
     next();
   });
 
+  app.use('/public/page-reports', createPageReportSubmissionGuard(), express.json({ limit: '8kb', strict: true }));
+  app.use('/public/ustad', createUstadRequestGuard(), express.json({ limit: '8kb', strict: true }));
+  app.use('/public/ai/voice-intent', express.json({ limit: '48kb', strict: true }));
   app.use(express.json({ limit: '25mb' }));
   app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
@@ -242,7 +250,15 @@ async function bootstrap() {
       cache,
     );
     const usersService = new UsersService(AppDataSource.getRepository(AppUser), cache);
+    const readerPushService = new ReaderPushService(
+      AppDataSource.getRepository(AppSetting), AppDataSource.getRepository(AppUser),
+    );
     const editionsService = new EditionsService(AppDataSource.getRepository(Edition), cache);
+    const pageReportsService = new PageReportsService(
+      AppDataSource.getRepository(PageReport), AppDataSource.getRepository(Edition),
+    );
+    const ustadService = new ReaderUstadService(AppDataSource);
+    const ustadAudioService = new ReaderUstadAudioService(ustadService);
     const announcementsService = new AnnouncementsService(
       AppDataSource.getRepository(Announcement),
       cache,
@@ -264,6 +280,106 @@ async function bootstrap() {
 
   const apiRouter = express.Router();
   const publicRouter = express.Router();
+  const ustadRouter = express.Router();
+  ustadRouter.use((req, res, next) => {
+    usersService.readerAccounts.authorizeFeature(req.get('X-Reader-Device-Id'), getBearerToken(req) ?? undefined)
+      .then(async (actor) => {
+        ustadService.admitActor(actor);
+        res.locals.ustadActor = actor;
+        await ustadAudioService.cleanup().catch(() => {});
+        next();
+      }).catch(next);
+  });
+  const lessonActor = (res: Response) => res.locals.ustadActor as UstadActor;
+  ustadRouter.get('/links', route((req, res) => ustadService.links(lessonActor(res), req.query.page, req.query.pageSize)));
+  ustadRouter.post('/invites', route((req, res) => ustadService.createInvite(lessonActor(res), req.body)));
+  ustadRouter.post('/invites/preview', route((req, res) => ustadService.previewInvite(lessonActor(res), req.body)));
+  ustadRouter.post('/invites/accept', route((req, res) => ustadService.acceptInvite(lessonActor(res), req.body)));
+  ustadRouter.post('/links/:id/revoke', route(async (req, res) => {
+    ustadBody(req.body, []);
+    const result = await ustadService.revoke(lessonActor(res), req.params.id);
+    ustadAudioService.cancelPendingLink(req.params.id);
+    await ustadAudioService.cleanup(true).catch(() => {});
+    return result;
+  }));
+  ustadRouter.get('/assignments', route((req, res) => ustadService.assignments(lessonActor(res), req.query.linkId, req.query.page, req.query.pageSize)));
+  ustadRouter.get('/submissions', route((req, res) => ustadService.submissions(lessonActor(res), req.query.assignmentId, req.query.page, req.query.pageSize)));
+  ustadRouter.post('/links/:id/assignments', route((req, res) => ustadService.createAssignment(lessonActor(res), req.params.id, req.body)));
+  ustadRouter.post('/assignments/:id/cancel', route(async (req, res) => {
+    ustadBody(req.body, []);
+    const result = await ustadService.cancelAssignment(lessonActor(res), req.params.id);
+    await ustadAudioService.cleanup(true).catch(() => {});
+    return result;
+  }));
+  ustadRouter.post('/assignments/:id/submissions', route(async (req, res) => {
+    let lease: UstadUploadLease | undefined;
+    let rejectUpload: ((error: Error) => void) | undefined;
+    let aborted = false;
+    const abort = () => { aborted = true; rejectUpload?.(new HttpError(408, 'The recording upload was interrupted.')); };
+    const close = () => { if (!req.complete) abort(); };
+    const deadline = setTimeout(() => { abort(); req.destroy(); }, 120000);
+    req.once('aborted', abort);
+    req.once('close', close);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        rejectUpload = reject;
+        const recorderUpload = multer({
+          storage: diskStorage({
+            destination: (_request, _file, done) => done(null, path.dirname(lease!.tempPath)),
+            filename: (_request, _file, done) => done(null, path.basename(lease!.tempPath)),
+          }),
+          limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 2, parts: 3, fieldSize: 100, fieldNameSize: 40 },
+          fileFilter: (request, file, done) => {
+            ustadAudioService.reserve(lessonActor(res), req.params.id, request.body, file.mimetype)
+              .then(async (reserved) => {
+                lease = reserved;
+                lease.abort = () => { abort(); req.destroy(); };
+                if (aborted) { await ustadAudioService.release(lease); done(new HttpError(408, 'The recording upload was interrupted.')); }
+                else done(null, true);
+              }).catch((error: unknown) => done(error instanceof Error ? error : new Error('Recording upload failed.')));
+          },
+        }).single('file');
+        recorderUpload(req, res, (error: unknown) => {
+          rejectUpload = undefined;
+          if (error instanceof multer.MulterError) reject(new HttpError(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400, 'The recording upload exceeds its allowed fields or size.'));
+          else if (error) reject(error);
+          else resolve();
+        });
+      });
+      ustadBody(req.body, ['clientUploadId', 'durationMillis']);
+      if (!req.file || !lease || req.file.path !== lease.tempPath || aborted) throw new HttpError(400, 'Attach one recording after its upload details.');
+      return await ustadAudioService.finish(lease, () => usersService.readerAccounts.authorizeFeature(req.get('X-Reader-Device-Id'), getBearerToken(req) ?? undefined));
+    } finally {
+      clearTimeout(deadline);
+      req.removeListener('aborted', abort);
+      req.removeListener('close', close);
+      if (lease) await ustadAudioService.release(lease);
+    }
+  }));
+  ustadRouter.get('/submissions/:id/audio', route(async (req, res) => {
+    const audio = await ustadAudioService.audio(lessonActor(res), req.params.id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', audio.mimeType);
+    res.setHeader('Content-Length', String(audio.bytes));
+    res.setHeader('Content-Disposition', 'inline; filename="private-lesson-audio"');
+    await new Promise<void>((resolve, reject) => res.sendFile(audio.path, { cacheControl: false, acceptRanges: false }, (error) => error ? reject(error) : resolve()));
+  }));
+  ustadRouter.patch('/submissions/:id/feedback', route((req, res) => ustadService.feedback(lessonActor(res), req.params.id, req.body)));
+  ustadRouter.delete('/submissions/:id', route(async (req, res) => {
+    ustadBody(req.body ?? {}, []);
+    const result = await ustadService.deleteSubmission(lessonActor(res), req.params.id);
+    await ustadAudioService.cleanup(true).catch(() => {});
+    return result;
+  }));
+  ustadRouter.delete('/links/:id/data', route(async (req, res) => {
+    ustadBody(req.body ?? {}, []);
+    const result = await ustadService.deleteLinkData(lessonActor(res), req.params.id);
+    ustadAudioService.cancelPendingLink(req.params.id);
+    await ustadAudioService.cleanup(true).catch(() => {});
+    return result;
+  }));
+  publicRouter.use('/ustad', ustadRouter);
   const upload = multer({
     storage: diskStorage({
       destination: ensureStorageDirectory('tmp'),
@@ -301,6 +417,12 @@ async function bootstrap() {
 
   apiRouter.get('/admin/overview', route(() => adminService.getOverview()));
   apiRouter.get('/admin/content', route(() => adminService.getContentStatus()));
+  apiRouter.get('/page-reports', route((req) => pageReportsService.findAll(
+    req.query.page === undefined ? undefined : String(req.query.page),
+    req.query.pageSize === undefined ? undefined : String(req.query.pageSize),
+    req.query.status,
+  )));
+  apiRouter.patch('/page-reports/:id', route((req) => pageReportsService.review(req.params.id, req.body)));
 
   apiRouter.get(
     '/users',
@@ -401,6 +523,7 @@ async function bootstrap() {
     ),
   );
 
+  publicRouter.post('/page-reports', route((req) => pageReportsService.submit(req.body)));
   publicRouter.get(
     '/config',
     route(async (req) => {
@@ -514,6 +637,10 @@ async function bootstrap() {
   );
 
   publicRouter.post('/ai/run', route((req) => publicAiService.runTool(req.body)));
+  publicRouter.post('/ai/voice-intent', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  }, route((req) => publicAiService.runVoiceIntent(req.body, req.ip ?? 'unknown')));
   publicRouter.get('/search/surahs', route((req) => publicSearchService.searchSurahs(String(req.query.q ?? ''))));
   publicRouter.get('/search/juzs', route((req) => publicSearchService.searchJuzs(String(req.query.q ?? ''))));
   publicRouter.get(
@@ -545,6 +672,36 @@ async function bootstrap() {
   );
   publicRouter.post('/sync/push', route((req) => usersService.pushSync(req.body, getBearerToken(req) ?? undefined)));
   publicRouter.get('/sync/pull', route((req) => usersService.pullSync(String(req.query.deviceId ?? ''), getBearerToken(req) ?? undefined)));
+  const readerRequestWindows = new Map<string, { until: number; count: number }>();
+  publicRouter.use(['/sync/account', '/sync/pairing', '/reminders'], (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const now = Date.now();
+    for (const [key, item] of readerRequestWindows) if (item.until <= now) readerRequestWindows.delete(key);
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const item = readerRequestWindows.get(key) ?? { until: now + 60_000, count: 0 };
+    if ((!readerRequestWindows.has(key) && readerRequestWindows.size >= 4096) || ++item.count > 30) {
+      next(new HttpError(429, 'Too many reader requests. Try again later.')); return;
+    }
+    readerRequestWindows.set(key, item);
+    if (req.method !== 'GET' && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
+        Buffer.byteLength(JSON.stringify(req.body), 'utf8') > 16_384)) {
+      next(new HttpError(400, 'A valid reader request is required.')); return;
+    }
+    next();
+  });
+  publicRouter.post('/sync/account/status', route((req) => usersService.readerAccounts.status(req.body.deviceId, getBearerToken(req) ?? undefined)));
+  publicRouter.post('/sync/account/register', route((req) => usersService.readerAccounts.register(req.body, getBearerToken(req) ?? undefined)));
+  publicRouter.post('/sync/account/login', route((req) => usersService.readerAccounts.login(req.body)));
+  publicRouter.post('/sync/account/recover', route((req) => usersService.readerAccounts.recover(req.body)));
+  publicRouter.post('/sync/pairing/create', route((req) => usersService.readerAccounts.createPairing(req.body, getBearerToken(req) ?? undefined)));
+  publicRouter.post('/sync/pairing/redeem', route((req) => usersService.readerAccounts.redeemPairing(req.body)));
+  publicRouter.post('/sync/pairing/cancel', route((req) => usersService.readerAccounts.cancelPairing(req.body, getBearerToken(req) ?? undefined)));
+  publicRouter.get('/reminders/config', route(() => readerPushService.configuration()));
+  publicRouter.post('/reminders/subscribe', route((req) => readerPushService.save(req.body, getBearerToken(req) ?? undefined)));
+  publicRouter.post('/reminders/unsubscribe', route((req) => readerPushService.remove(req.body, getBearerToken(req) ?? undefined)));
+  publicRouter.get('/reminders/prayer/config', route(() => readerPushService.prayerConfiguration()));
+  publicRouter.post('/reminders/prayer/subscribe', route((req) => readerPushService.savePrayer(req.body, getBearerToken(req) ?? undefined)));
+  publicRouter.post('/reminders/prayer/unsubscribe', route((req) => readerPushService.removePrayer(req.body, getBearerToken(req) ?? undefined)));
 
   app.use('/api', apiRouter);
   app.use('/public', publicRouter);
@@ -554,6 +711,8 @@ async function bootstrap() {
   startupState.status = 'ok';
   startupState.error = undefined;
   startupState.updatedAt = new Date().toISOString();
+  readerPushService.start();
+  ustadAudioService.start();
   console.log(`Serving persistent assets from ${storageRoot}`);
   } catch (error: unknown) {
     startupState.status = 'error';

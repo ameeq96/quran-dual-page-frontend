@@ -4,6 +4,49 @@ import { Button, Card, appBackgroundClass, cn } from '../components/ui';
 
 const sections = [
   {
+    title: 'Optional Android app analytics',
+    body: (
+      <>
+        <p>
+          Android versions offering Optional app analytics leave it off until
+          you enable it in the app Settings. If enabled, Google Analytics for
+          Firebase receives general session and engagement events, an app-instance
+          identifier, app/device information, language and approximate regional
+          information derived from network requests. This is optional and is
+          not anonymous data. Core reading works without enabling it.
+        </p>
+        <p>
+          If you allow the current analytics choice, we also measure fixed screen
+          and control identifiers, feature interactions, foreground screen and
+          reader-session duration, interface language, theme and standard edition
+          preferences, and technical results such as playback or download failures.
+          A button callback returning is not proof that a task succeeded; confirmed
+          technical results are measured separately.
+        </p>
+        <p>
+          We do not send Surah/Ayah selections, reading page numbers, search text,
+          AI prompts or answers, prayer records, location settings, notes,
+          recordings, family profile information, room invitations, account
+          details or user IDs to Analytics. Data is associated with a resettable
+          app-instance identifier; it is not anonymous. Manual screen measurement
+          replaces automatic screen reporting. Advertising-ID collection,
+          advertising storage, advertising user-data consent and personalized
+          advertising signals remain disabled. Expanded measurement requires the
+          updated choice; an older general-session opt-in does not enable it
+          automatically. This feature does not enable Firebase Analytics on the website.
+        </p>
+        <p>
+          Turn Optional app analytics off in the app Settings to stop collection
+          and reset the local Analytics app-instance identity. This does not
+          itself delete events already processed by Google. For privacy requests,
+          contact admin@opplexify.com. See{' '}
+          <a href="https://policies.google.com/privacy">Google's Privacy Policy</a>{' '}
+          and <a href="https://firebase.google.com/support/privacy">Firebase privacy information</a>.
+        </p>
+      </>
+    ),
+  },
+  {
     title: '1. Organization publisher',
     body: (
       <>
@@ -102,6 +145,20 @@ const sections = [
           If you use AI Studio or related AI tools, your typed input and current
           page context may be sent to the configured admin AI service.
         </li>
+          <li>
+            Voice control starts only after you enable the microphone. On-device
+            recognition remains available where the selected language is supported.
+            If you explicitly enable Device speech service, your phone or browser
+            speech provider may process microphone audio online under its own
+            privacy policy. Enabling the separate AI command option sends recognized
+            command text and available control labels to the Quran backend and its
+            Ollama service. Control labels can include names you added. This feature
+            does not collect input-field values or send microphone audio to Ollama,
+            and does not save command text or voice audio to the app database.
+            Normal technical connection logs may still be processed. Sensitive
+            actions require confirmation. Recognition stops in the background,
+            during recitation, or after five minutes; you can stop it earlier.
+          </li>
         <li>
           If you stream recitation or fetch online Quran content, network
           requests may be made to supported content providers.
@@ -255,7 +312,7 @@ export default function PrivacyPolicyPage() {
           </div>
           <div className="flex flex-wrap gap-3 text-sm text-[#59716a]">
             <span className="rounded-[16px] border border-[rgba(15,42,39,0.12)] bg-white/75 px-4 py-2.5">
-              Effective date: June 7, 2026
+              Effective date: December 4, 2026
             </span>
             <span className="rounded-[16px] border border-[rgba(15,42,39,0.12)] bg-white/75 px-4 py-2.5">
               Package: com.opplexify.quranpakdualpagereader
