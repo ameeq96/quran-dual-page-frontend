@@ -17,7 +17,7 @@ type AdminAiRunRequest = {
 
 type NormalizedProvider = 'local' | 'ollama' | 'openai' | 'custom';
 const OLLAMA_MODEL = 'qwen3:0.6b';
-const VOICE_INTENT_MODEL = 'qwen3:1.7b';
+const VOICE_INTENT_MODEL = 'qwen3:4b';
 const STUDY_TOOLS = new Set([
   'explainer', 'smartSearch', 'hifzCoach', 'tafsirAssistant', 'studyNotes',
   'translationSimplifier', 'askCurrentPage', 'tajweedTutor', 'dailyLesson',
@@ -74,12 +74,7 @@ export class PublicAiService {
     }
     if (new Set(actions.map(item => item.id)).size !== actions.length) throw new HttpError(400, 'Duplicate voice actions.');
     const spoken = (request.text as string).normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f]/g, '');
-    const controlRequest = /\b(open|show|go|take|bring|turn|start|play|pause|stop|increase|decrease|enable|disable|switch|select|scroll|find|search|write|type|enter|set|clear|resume|move|next|previous|back|bookmark|save|delete|remove|reset|restore|share|send|submit|export|download|invite|confirm|cancel|close)\b|کھول|دکھا|لے ج|واپس|اگلا|پچھلا|چلا|چلاؤ|چالو|فعال|روک|بند|منتخب|تلاش|ڈھونڈ|لکھ|بڑھا|گھٹا|محفوظ|حذف|مٹا|بھیج|شیئر|ڈاؤن|منسوخ|افتح|فتح|اعرض|اذهب|انتقل|ارجع|الرجوع|شغل|اوقف|زد|قلل|اختر|مرر|ابحث|اكتب|امسح|احذف|حذف|شارك|مشاركة|ارسل|أرسل|احفظ|تحميل|تنزيل|تأكيد|اغلق|أغلق|الغاء|إلغاء|تفعيل|تعطيل|فعل|عطل/i.test(spoken);
-    const namedControl = actions.some(item => item.label.split('|').some(part => {
-      const label = part.normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f]/g, '').trim();
-      return label.length >= 3 && ` ${spoken} `.includes(` ${label} `);
-    }));
-    if (/\b(don't|do not|never|not now)\b|مت |نہیں|لا ت|ليس/i.test(spoken) || (!controlRequest && !namedControl)) {
+    if (/\b(don't|do not|never|not now)\b|مت |نہیں|لا ت|ليس/i.test(spoken)) {
       return { actionId: null, value: null };
     }
     const now = Date.now();
@@ -91,7 +86,12 @@ export class PublicAiService {
     const config = await this.loadRuntimeConfig();
     const system = 'Interpret one app-control request in English, Urdu or Arabic. Return only the JSON schema. '
       + 'Choose exactly one supplied action id only when the user clearly requests that app action. '
-      + 'Understand natural wording, but do not give advice, answer questions, create Quran text, or invent an action. '
+      + 'Understand intent and paraphrases in any of the three languages even when they do not match button wording. '
+      + 'The supplied tap controls describe the current screen. Prefer the matching current-screen control over a generic feature. '
+      + 'Read, carry on, پڑھو، پڑھنا ہے، آگے پیج، اگے صفحہ، اقرأ، أكمل القراءة are reading requests: '
+      + 'use Continue reading when offered; otherwise open Quran reading. A request for the next page while already reading means Next Quran page. '
+      + 'A request to listen or hear recitation means audio playback, not visual reading. '
+      + 'Do not give advice, answer questions, create Quran text, or invent an action. '
       + 'Back means return to the previous screen; previous page means the previous Quran page. '
       + 'Urdu واپس، پچھلی اسکرین means back to the previous screen; ترتیبات means settings; اگلا صفحہ means next Quran page. '
       + 'Arabic الرجوع، الشاشة السابقة means back to the previous screen; إعدادات means settings; الصفحة التالية means next Quran page. '
@@ -117,6 +117,32 @@ export class PublicAiService {
     if (this.generating) throw new HttpError(503, 'Voice AI is busy. Direct commands still work.');
     this.generating = true;
     try {
+      const classification = await this.runProvider(config,
+        'Classify a spoken Quran app request. Output intent only: read = open or continue reading; next = next Quran page; '
+        + 'previous = previous Quran page; other = another explicit app control; none = unrelated conversation/questions or verse text. '
+        + 'Understand English, Urdu or Arabic meaning. Examples: پڑھو=read; اقرأ=read; أكمل القراءة=read; آگے پیج=next; '
+        + 'اگلا صفحہ=next; الصفحة التالية=next; پچھلا صفحہ=previous; الصفحة السابقة=previous; افتح الإعدادات=other; آج موسم کیسا ہے=none. Output JSON only.',
+        JSON.stringify({ speech: request.text }), { type: 'object', properties: { intent: {
+          type: 'string', enum: ['read', 'next', 'previous', 'other', 'none'] } }, required: ['intent'], additionalProperties: false }, 24, true);
+      let intent: unknown;
+      try { intent = JSON.parse(classification); } catch (_) { throw new HttpError(503, 'Voice AI could not understand the request.'); }
+      if (!intent || typeof intent !== 'object' || Array.isArray(intent) || Object.keys(intent).length !== 1 ||
+          !['read', 'next', 'previous', 'other', 'none'].includes(String((intent as Record<string, unknown>).intent))) {
+        throw new HttpError(503, 'Voice AI could not understand the request.');
+      }
+      const meaning = (intent as { intent: string }).intent;
+      if (meaning === 'none') return { actionId: null, value: null };
+      const unique = (items: typeof offered) => items.length === 1 ? items[0] : undefined;
+      const continuation = unique(offered.filter(item => item.kind === 'tap' &&
+        /continue reading|resume reading|پڑھنا جاری|متابعة القراءة/i.test(item.label)));
+      const reading = offered.find(item => item.id === 'feature:reader' && item.kind === 'command') ?? continuation;
+      const contextual = meaning === 'read' ? reading
+        : meaning === 'next' ? continuation ?? unique(offered.filter(item => item.kind === 'command' &&
+          /next.*page|اگلا صفحہ|الصفحة التالية/i.test(item.label))) ??
+          (offered.some(item => item.kind === 'tap' && /continue reading|پڑھنا جاری|متابعة القراءة/i.test(item.label)) ? reading : undefined)
+        : meaning === 'previous' ? unique(offered.filter(item => item.kind === 'command' &&
+          /previous.*page|پچھلا صفحہ|الصفحة السابقة/i.test(item.label))) : undefined;
+      if (contextual) return { actionId: contextual.id, value: null };
       output = await this.runProvider(config, system, JSON.stringify({
         actions: offered.map(item => ({id: item.token, label: item.label, kind: item.kind})),
         language: request.language, request: request.text }), format, 72, true);
