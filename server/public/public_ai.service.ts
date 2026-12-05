@@ -74,7 +74,7 @@ export class PublicAiService {
     }
     if (new Set(actions.map(item => item.id)).size !== actions.length) throw new HttpError(400, 'Duplicate voice actions.');
     const spoken = (request.text as string).normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f]/g, '');
-    const controlRequest = /\b(open|show|go|take|bring|turn|start|play|pause|stop|increase|decrease|enable|disable|switch|select|scroll|find|search|write|type|enter|set|clear|resume|move|next|previous|back|bookmark|save|delete|remove|reset|restore|share|send|submit|export|download|invite|confirm|cancel|close)\b|کھول|دکھا|لے ج|واپس|اگلا|پچھلا|چلا|چلاؤ|چالو|فعال|روک|بند|منتخب|تلاش|ڈھونڈ|لکھ|بڑھا|گھٹا|محفوظ|حذف|مٹا|بھیج|شیئر|ڈاؤن|منسوخ|افتح|اعرض|اذهب|انتقل|ارجع|الرجوع|شغل|اوقف|زد|قلل|اختر|مرر|ابحث|اكتب|امسح|احذف|حذف|شارك|مشاركة|ارسل|أرسل|احفظ|تحميل|تنزيل|تأكيد|اغلق|أغلق|الغاء|إلغاء|تفعيل|تعطيل|فعل|عطل/i.test(spoken);
+    const controlRequest = /\b(open|show|go|take|bring|turn|start|play|pause|stop|increase|decrease|enable|disable|switch|select|scroll|find|search|write|type|enter|set|clear|resume|move|next|previous|back|bookmark|save|delete|remove|reset|restore|share|send|submit|export|download|invite|confirm|cancel|close)\b|کھول|دکھا|لے ج|واپس|اگلا|پچھلا|چلا|چلاؤ|چالو|فعال|روک|بند|منتخب|تلاش|ڈھونڈ|لکھ|بڑھا|گھٹا|محفوظ|حذف|مٹا|بھیج|شیئر|ڈاؤن|منسوخ|افتح|فتح|اعرض|اذهب|انتقل|ارجع|الرجوع|شغل|اوقف|زد|قلل|اختر|مرر|ابحث|اكتب|امسح|احذف|حذف|شارك|مشاركة|ارسل|أرسل|احفظ|تحميل|تنزيل|تأكيد|اغلق|أغلق|الغاء|إلغاء|تفعيل|تعطيل|فعل|عطل/i.test(spoken);
     const namedControl = actions.some(item => item.label.split('|').some(part => {
       const label = part.normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f]/g, '').trim();
       return label.length >= 3 && ` ${spoken} `.includes(` ${label} `);
