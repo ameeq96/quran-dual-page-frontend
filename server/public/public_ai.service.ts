@@ -119,15 +119,21 @@ export class PublicAiService {
     try {
       const classification = await this.runProvider(config,
         'Classify a spoken Quran app request. Output intent only: read = open or continue reading; next = next Quran page; '
-        + 'previous = previous Quran page; other = another explicit app control; none = unrelated conversation/questions or verse text. '
-        + 'Understand English, Urdu or Arabic meaning. Examples: پڑھو=read; اقرأ=read; أكمل القراءة=read; آگے پیج=next; '
-        + 'اگلا صفحہ=next; الصفحة التالية=next; پچھلا صفحہ=previous; الصفحة السابقة=previous; افتح الإعدادات=other; آج موسم کیسا ہے=none. Output JSON only.',
+        + 'previous = explicitly previous Quran PAGE; back = go back to the previous SCREEN; '
+        + 'stopMicrophone = stop listening or turn off the microphone, not recitation audio; '
+        + 'other = another explicit app control; none = unrelated conversation/questions or verse text. '
+        + 'Understand English, Urdu or Arabic meaning including small speech-recognition spelling mistakes. '
+        + 'Back without an explicit page request means the previous screen, never the previous page. '
+        + 'Examples: پڑھو=read; اقرأ=read; أكمل القراءة=read; آگے پیج=next; اگلا صفحہ=next; الصفحة التالية=next; '
+        + 'پچھلا صفحہ=previous; الصفحة السابقة=previous; واپس جاؤ=back; ارجع للخلف=back; ارجع للخلفي=back; '
+        + 'مائیک بند کرو=stopMicrophone; أوقف الميكروفون=stopMicrophone; تلاوت بند کرو=other; '
+        + 'افتح الإعدادات=other; آج موسم کیسا ہے=none. Output JSON only.',
         JSON.stringify({ speech: request.text }), { type: 'object', properties: { intent: {
-          type: 'string', enum: ['read', 'next', 'previous', 'other', 'none'] } }, required: ['intent'], additionalProperties: false }, 24, true);
+          type: 'string', enum: ['read', 'next', 'previous', 'back', 'stopMicrophone', 'other', 'none'] } }, required: ['intent'], additionalProperties: false }, 24, true);
       let intent: unknown;
       try { intent = JSON.parse(classification); } catch (_) { throw new HttpError(503, 'Voice AI could not understand the request.'); }
       if (!intent || typeof intent !== 'object' || Array.isArray(intent) || Object.keys(intent).length !== 1 ||
-          !['read', 'next', 'previous', 'other', 'none'].includes(String((intent as Record<string, unknown>).intent))) {
+          !['read', 'next', 'previous', 'back', 'stopMicrophone', 'other', 'none'].includes(String((intent as Record<string, unknown>).intent))) {
         throw new HttpError(503, 'Voice AI could not understand the request.');
       }
       const meaning = (intent as { intent: string }).intent;
@@ -141,7 +147,11 @@ export class PublicAiService {
           /next.*page|اگلا صفحہ|الصفحة التالية/i.test(item.label))) ??
           (offered.some(item => item.kind === 'tap' && /continue reading|پڑھنا جاری|متابعة القراءة/i.test(item.label)) ? reading : undefined)
         : meaning === 'previous' ? unique(offered.filter(item => item.kind === 'command' &&
-          /previous.*page|پچھلا صفحہ|الصفحة السابقة/i.test(item.label))) : undefined;
+          /previous.*page|پچھلا صفحہ|الصفحة السابقة/i.test(item.label)))
+        : meaning === 'back' ? unique(offered.filter(item => item.kind === 'command' &&
+          /back.*screen|واپس|الرجوع/i.test(item.label)))
+        : meaning === 'stopMicrophone' ? unique(offered.filter(item => item.kind === 'command' &&
+          /stop microphone|مائیک.*بند|إيقاف الميكروفون/i.test(item.label))) : undefined;
       if (contextual) return { actionId: contextual.id, value: null };
       output = await this.runProvider(config, system, JSON.stringify({
         actions: offered.map(item => ({id: item.token, label: item.label, kind: item.kind})),
