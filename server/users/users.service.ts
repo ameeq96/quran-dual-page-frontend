@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 import { MemoryCacheService } from '../common/cache/memory-cache.service.js';
 import { AppUser } from '../entities/app_user.entity.js';
 import { HttpError } from '../errors.js';
+import { ReaderAccountService, type ReaderAccountOptions } from './reader-account.service.js';
 import {
   buildPaginatedResponse,
   normalizePagination,
@@ -19,10 +20,17 @@ type SyncSummary = {
 };
 
 export class UsersService {
+  readonly readerAccounts: ReaderAccountService;
+
   constructor(
     private readonly repo: Repository<AppUser>,
     private readonly cache: MemoryCacheService,
-  ) {}
+    accountOptions: ReaderAccountOptions = {},
+  ) {
+    this.readerAccounts = new ReaderAccountService(repo,
+      (deviceId, run) => this._withSyncLock(deviceId, run),
+      () => this._invalidateAdminCaches(), accountOptions);
+  }
 
   async findAll(rawPage?: number | string, rawPageSize?: number | string) {
     const { page, pageSize, skip, take } = normalizePagination(
@@ -85,6 +93,7 @@ export class UsersService {
     appVersion?: string | null;
     lastPageNumber?: number | null;
     payload?: Record<string, unknown>;
+    baseRevision?: number;
   }, token?: string) {
     const deviceId = this._syncDeviceId(payload.deviceId);
     const tokenHash = this._syncTokenHash(token);
@@ -92,8 +101,12 @@ export class UsersService {
       throw new HttpError(400, 'Email cannot establish reader ownership.');
     }
     if (!payload.payload || typeof payload.payload !== 'object' || Array.isArray(payload.payload) ||
-        Object.prototype.hasOwnProperty.call(payload.payload, SYNC_AUTH_KEY)) {
+        Object.keys(payload.payload).some((key) => key.startsWith('__reader'))) {
       throw new HttpError(400, 'A reader snapshot without reserved server fields is required.');
+    }
+    if (payload.baseRevision !== undefined &&
+        (!Number.isSafeInteger(payload.baseRevision) || payload.baseRevision < 0)) {
+      throw new HttpError(400, 'A nonnegative integer base revision is required.');
     }
     return this._withSyncLock(deviceId, async (repo) => {
       const matches = await repo.find({ where: { deviceId } });
@@ -103,19 +116,37 @@ export class UsersService {
       else user = repo.create({ deviceId, email: null, active: true });
       if (!user.active) throw new HttpError(403, 'This reader has been disabled by an administrator.');
 
+      const hasSnapshot = !!user.syncPayloadJson?.trim();
+      const metadata = hasSnapshot
+        ? this._safeRecord(this._rawPayload(user.syncPayloadJson)[SYNC_AUTH_KEY])
+        : { version: 1, tokenHash };
+      const revision = this._syncRevision(metadata);
+      const nextPayload = { ...payload.payload, deviceId };
+      const snapshotHash = this._snapshotHash(nextPayload);
+      const nextPageNumber = payload.lastPageNumber ?? user.lastPageNumber ?? null;
+      const nextAppVersion = payload.appVersion?.trim() || user.appVersion || null;
+      if (hasSnapshot && this._snapshotHash(this._parsePayload(user.syncPayloadJson)) === snapshotHash &&
+          nextPageNumber === (user.lastPageNumber ?? null) && nextAppVersion === (user.appVersion ?? null)) {
+        return { success: true, userId: user.id, syncUpdatedAt: user.syncUpdatedAt, syncRevision: revision };
+      }
+      if ((hasSnapshot && payload.baseRevision === undefined) ||
+          (payload.baseRevision !== undefined && payload.baseRevision !== revision)) {
+        throw new HttpError(409, 'Reader sync conflict. The cloud backup changed; your local data and the existing cloud backup were kept.');
+      }
+      const syncRevision = revision + 1;
+      if (!Number.isSafeInteger(syncRevision)) throw new HttpError(503, 'Reader sync revision is unavailable. The existing backup was kept.');
       const now = new Date();
       user.lastActiveAt = now;
-      user.lastPageNumber = payload.lastPageNumber ?? user.lastPageNumber ?? null;
+      user.lastPageNumber = nextPageNumber;
       user.syncUpdatedAt = now;
-      user.appVersion = payload.appVersion?.trim() || user.appVersion || null;
+      user.appVersion = nextAppVersion;
       user.syncPayloadJson = JSON.stringify({
-        ...payload.payload,
-        deviceId,
-        [SYNC_AUTH_KEY]: { version: 1, tokenHash },
+        ...nextPayload,
+        [SYNC_AUTH_KEY]: { ...metadata, syncRevision, snapshotHash },
       });
       const saved = await repo.save(user);
       this._invalidateAdminCaches();
-      return { success: true, userId: saved.id, syncUpdatedAt: saved.syncUpdatedAt };
+      return { success: true, userId: saved.id, syncUpdatedAt: saved.syncUpdatedAt, syncRevision };
     });
   }
 
@@ -125,7 +156,7 @@ export class UsersService {
     const matches = await this.repo.find({ where: { deviceId: normalized } });
     if (matches.length > 1) throw new HttpError(409, 'Reader identity is ambiguous.');
     const user = matches[0];
-    if (!user) return { success: true, found: false };
+    if (!user) return { success: true, found: false, syncRevision: 0 };
     this._verifySyncOwner(user, tokenHash);
     if (!user.active) throw new HttpError(403, 'This reader has been disabled by an administrator.');
     return {
@@ -133,7 +164,31 @@ export class UsersService {
       ...this._buildUserSummary(user),
       email: user.email, lastPageNumber: user.lastPageNumber,
       syncUpdatedAt: user.syncUpdatedAt, payload: this._parsePayload(user.syncPayloadJson),
+      syncRevision: this._syncRevision(this._safeRecord(this._rawPayload(user.syncPayloadJson)[SYNC_AUTH_KEY])),
     };
+  }
+
+  private _syncRevision(metadata: Record<string, unknown>) {
+    const revision = metadata.syncRevision === undefined ? 0 : metadata.syncRevision;
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
+      throw new HttpError(503, 'Reader sync revision is invalid. The existing backup was kept.');
+    }
+    return revision;
+  }
+
+  private _snapshotHash(payload: Record<string, unknown>) {
+    const snapshot = { ...payload };
+    delete snapshot.updatedAtIso;
+    delete snapshot.exportedAtIso;
+    const canonical = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(canonical);
+      if (value && typeof value === 'object') {
+        const record = value as Record<string, unknown>;
+        return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonical(record[key])]));
+      }
+      return value;
+    };
+    return createHash('sha256').update(JSON.stringify(canonical(snapshot))).digest('hex');
   }
 
   private _syncDeviceId(value: unknown) {
@@ -271,7 +326,7 @@ export class UsersService {
 
   private _parsePayload(jsonPayload: string | null) {
     const payload = { ...this._rawPayload(jsonPayload) };
-    delete payload[SYNC_AUTH_KEY];
+    for (const key of Object.keys(payload)) if (key.startsWith('__reader')) delete payload[key];
     return payload;
   }
 

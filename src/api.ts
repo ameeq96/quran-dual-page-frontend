@@ -362,6 +362,43 @@ export function toggleEdition(id: number, enabled: boolean) {
   );
 }
 
+export type PageReportIssueType = 'missing' | 'blurred' | 'wrong_page' | 'other';
+export type PageReportStatus = 'open' | 'in_review' | 'resolved' | 'rejected';
+
+export type PageReport = {
+  id: number;
+  clientReportId: string;
+  editionKey: string;
+  pageNumber: number;
+  issueType: PageReportIssueType;
+  description: string;
+  status: PageReportStatus;
+  reviewNote: string;
+  createdAt: string;
+  reviewedAt: string | null;
+};
+
+export function fetchPageReports(
+  pagination?: PaginationInput & { status?: PageReportStatus },
+  refresh = false,
+) {
+  if (refresh) invalidateApiCache(['/page-reports']);
+  const path = withPagination('/page-reports', pagination);
+  const status = pagination?.status;
+  return request<PaginatedResponse<PageReport>>(status
+    ? path + (path.includes('?') ? '&' : '?') + 'status=' + encodeURIComponent(status)
+    : path);
+}
+
+export function reviewPageReport(
+  id: number,
+  payload: { status: PageReportStatus; reviewNote: string },
+) {
+  return jsonMutation<PageReport>(
+    '/page-reports/' + id, 'PATCH', payload, ['/page-reports'],
+  );
+}
+
 export function fetchAnnouncements(pagination?: PaginationInput) {
   return request<
     PaginatedResponse<{ id: number; title: string; body: string; active: boolean; publishAt?: string | null }>

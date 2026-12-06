@@ -12,6 +12,7 @@ const navSections = [
   { title: 'Content', items: [
     { to: '/editions', label: 'Quran editions', icon: 'M12 5v16 M12 5C8 2 3 3 3 3v16s5-1 9 2c4-3 9-2 9-2V3s-5-1-9 2' },
     { to: '/content-datasets', label: 'Content datasets', icon: 'M4 6c0-4 16-4 16 0s-16 4-16 0 M4 6v12c0 4 16 4 16 0V6 M4 12c0 4 16 4 16 0' },
+    { to: '/page-reports', label: 'Page reports', icon: 'M4 3h16v18H4z M8 7h8 M8 11h8 M8 15h4' },
   ] },
   { title: 'Manage', items: [
     { to: '/announcements', label: 'Announcements', icon: 'M3 10v4h4l12 5V5L7 10H3 M7 14l2 7h4l-2-5 M22 9v6' },

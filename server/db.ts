@@ -10,6 +10,10 @@ import {
   ContentDataset,
   Edition,
   FeatureFlag,
+  PageReport,
+  ReaderUstadLink,
+  ReaderUstadAssignment,
+  ReaderUstadSubmission,
 } from './entities/index.js';
 
 export const AppDataSource = new DataSource({
@@ -28,6 +32,10 @@ export const AppDataSource = new DataSource({
     ContentDataset,
     Edition,
     FeatureFlag,
+    PageReport,
+    ReaderUstadLink,
+    ReaderUstadAssignment,
+    ReaderUstadSubmission,
   ],
   synchronize: process.env.DB_SYNCHRONIZE !== 'false',
   logging: process.env.DB_LOGGING === 'true',

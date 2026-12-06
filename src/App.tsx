@@ -9,6 +9,7 @@ const UsersPage = lazy(() => import('./pages/UsersPage'));
 const EditionsPage = lazy(() => import('./pages/EditionsPage'));
 const ContentDatasetsPage = lazy(() => import('./pages/ContentDatasetsPage'));
 const AnnouncementsPage = lazy(() => import('./pages/AnnouncementsPage'));
+const PageReportsPage = lazy(() => import('./pages/PageReportsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
 
@@ -37,6 +38,7 @@ export default function App() {
             <Route path="/editions" element={<EditionsPage />} />
             <Route path="/content-datasets" element={<ContentDatasetsPage />} />
             <Route path="/announcements" element={<AnnouncementsPage />} />
+            <Route path="/page-reports" element={<PageReportsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/analytics" element={<AnalyticsPage />} />
           </Route>

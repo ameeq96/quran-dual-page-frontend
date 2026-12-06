@@ -146,18 +146,16 @@ const sections = [
           page context may be sent to the configured admin AI service.
         </li>
           <li>
-            Voice control starts only after you enable the microphone. On-device
-            recognition remains available where the selected language is supported.
-            If you explicitly enable Device speech service, your phone or browser
-            speech provider may process microphone audio online under its own
-            privacy policy. Enabling the separate AI command option sends recognized
-            command text and available control labels to the Quran backend and its
-            Ollama service. Control labels can include names you added. This feature
-            does not collect input-field values or send microphone audio to Ollama,
-            and does not save command text or voice audio to the app database.
-            Normal technical connection logs may still be processed. Sensitive
-            actions require confirmation. Recognition stops in the background,
-            during recitation, or after five minutes; you can stop it earlier.
+            Voice control starts only after you enable the microphone and accept the disclosure.
+            Short command recordings are sent to the Quran server for English, Urdu and Arabic
+            speech recognition, processed in memory and not saved. Recognized commands and
+            available control labels are sent to the backend Ollama service. Labels can include
+            names you added; input-field values are not collected for this catalogue. Microphone
+            audio is not sent to Ollama. The microphone can remain active during recitation;
+            headphones reduce playback being recognized as a command. Stop the microphone or
+            leave the app to end capture. Sensitive actions require confirmation. Audio and
+            command text are not saved in the app database. Normal technical connection logs
+            may still be processed.
           </li>
         <li>
           If you stream recitation or fetch online Quran content, network
@@ -290,6 +288,60 @@ const sections = [
       </p>
     ),
   },
+  {
+    title: '14. Optional Ustad/student lessons',
+    body: (
+      <>
+        <p>
+          Lessons are optional and require a registered reader account. A teacher
+          creates a private invitation and the student chooses whether to accept.
+          We store the display names you choose, the connection, Sabaq, Sabqi or
+          Manzil assignments, edition and page references, instructions, dates,
+          submission status and teacher feedback to operate this feature.
+        </p>
+        <p>
+          Recording starts only after you choose Record and allow microphone
+          access on a supported device or browser. You can preview a clip before
+          choosing Send to teacher. Clips are limited to 60 seconds and 8 MB.
+          Opening Lessons does not automatically upload your reader backup,
+          private notes, bookmarks or existing local recordings.
+        </p>
+        <p>
+          When you send a clip, its audio and assignment details are stored on
+          the app backend. The linked teacher can listen and provide feedback
+          while the connection is active. Audio is accessed through authenticated
+          requests rather than public download links. This feature does not
+          automatically transcribe recordings or submit them for AI scoring.
+        </p>
+        <p>
+          Server audio storage is limited to 100 MB per student. Access to a
+          submitted clip expires after 30 days, and expired or deleted files are
+          removed during service cleanup. Saved local drafts remain on your device
+          until you delete them or clear the app's storage.
+        </p>
+        <p>
+          Either participant can revoke a connection. Revocation stops future
+          teacher access through the service and cancels pending uploads. A
+          student can delete their submitted audio. Revoking access cannot recall
+          a copy that a recipient has already saved outside the service.
+          Connection, assignment and review records may remain as lesson history
+          or revocation records under the retention purposes described above.
+        </p>
+      </>
+    ),
+  },
+  {
+    title: '15. Optional page problem reports',
+    body: (
+      <p>
+        Choosing Send report sends the selected Mushaf edition and page, issue
+        type, optional description and a random report identifier to our admin
+        service for review. Pending reports are saved on your device when they
+        cannot be sent and can be retried. Include page details only, rather
+        than private notes or personal information.
+      </p>
+    ),
+  },
 ] as const;
 
 export default function PrivacyPolicyPage() {
@@ -312,7 +364,7 @@ export default function PrivacyPolicyPage() {
           </div>
           <div className="flex flex-wrap gap-3 text-sm text-[#59716a]">
             <span className="rounded-[16px] border border-[rgba(15,42,39,0.12)] bg-white/75 px-4 py-2.5">
-              Effective date: December 4, 2026
+              Effective date: December 5, 2026
             </span>
             <span className="rounded-[16px] border border-[rgba(15,42,39,0.12)] bg-white/75 px-4 py-2.5">
               Package: com.opplexify.quranpakdualpagereader

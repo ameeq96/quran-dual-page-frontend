@@ -1,4 +1,5 @@
 import './env.js';
+import { createVoiceTranscriptionRouter } from './voice/voice_transcription.service.js';
 import 'reflect-metadata';
 import express, {
   type ErrorRequestHandler,
@@ -6,6 +7,7 @@ import express, {
   type RequestHandler,
   type Response,
 } from 'express';
+import { createReadingSessionsRouter } from './reading_sessions/reading_sessions.service.js';
 import multer from 'multer';
 import { diskStorage } from 'multer';
 import path from 'path';
@@ -189,8 +191,10 @@ async function bootstrap() {
     next();
   });
 
+  app.use('/public/reading-sessions', express.json({ limit: '4kb', strict: true }), createReadingSessionsRouter());
   app.use('/public/page-reports', createPageReportSubmissionGuard(), express.json({ limit: '8kb', strict: true }));
   app.use('/public/ustad', createUstadRequestGuard(), express.json({ limit: '8kb', strict: true }));
+  app.use('/public/ai/voice-transcribe', createVoiceTranscriptionRouter());
   app.use('/public/ai/voice-intent', express.json({ limit: '48kb', strict: true }));
   app.use(express.json({ limit: '25mb' }));
   app.use(express.urlencoded({ extended: true, limit: '25mb' }));

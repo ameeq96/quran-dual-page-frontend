@@ -6,3 +6,7 @@ export { AssetPack } from './asset_pack.entity.js';
 export { ContentDataset } from './content_dataset.entity.js';
 export { Edition } from './edition.entity.js';
 export { FeatureFlag } from './feature_flag.entity.js';
+export { PageReport } from './page_report.entity.js';
+export { ReaderUstadLink } from './reader_ustad_link.entity.js';
+export { ReaderUstadAssignment } from './reader_ustad_assignment.entity.js';
+export { ReaderUstadSubmission } from './reader_ustad_submission.entity.js';
