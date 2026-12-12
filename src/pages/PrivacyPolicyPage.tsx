@@ -106,6 +106,16 @@ const sections = [
     ),
   },
   {
+    title: 'Optional Android install measurement',
+    body: (
+      <>
+        <p>On supported fresh Android installs, Optional install measurement is off by default. If you enable it in app Settings, Meta receives an install event to measure ad performance. The SDK may send an app instance identifier, basic app and device information, and Google Play install referral information. Meta also receives network information such as your IP address when the app connects.</p>
+        <p>This choice is separate from Google Analytics for Firebase. Advertising ID collection and automatic event logging are disabled for this integration. Quran reading activity, prayer activity and search terms are not sent to Meta through install measurement. You can use the core reading features without opting in.</p>
+        <p>You can turn off Optional install measurement in app Settings to stop future install measurement requests. Turning it off does not erase data already received by Meta. See{' '}<a href="https://www.facebook.com/privacy/policy/">Meta’s Privacy Policy</a>.</p>
+      </>
+    ),
+  },
+  {
     title: '3. Information we do not intentionally collect',
     body: (
       <p>
@@ -169,8 +179,7 @@ const sections = [
     body: (
       <>
         <p>
-          We do not sell user data and we do not share user data for third-party
-          advertising. The app may communicate with the following services
+          We do not sell user data. When you opt in to Android install measurement, we share the install information described above with Meta to measure ad performance. The app may communicate with the following services
           depending on feature use and configuration:
         </p>
         <ul className="list-disc pl-5">
@@ -364,7 +373,7 @@ export default function PrivacyPolicyPage() {
           </div>
           <div className="flex flex-wrap gap-3 text-sm text-[#59716a]">
             <span className="rounded-[16px] border border-[rgba(15,42,39,0.12)] bg-white/75 px-4 py-2.5">
-              Effective date: December 5, 2026
+              Effective date: December 12, 2026
             </span>
             <span className="rounded-[16px] border border-[rgba(15,42,39,0.12)] bg-white/75 px-4 py-2.5">
               Package: com.opplexify.quranpakdualpagereader
