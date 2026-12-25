@@ -190,6 +190,10 @@ export class PublicAiService {
     const verifiedStudy = STUDY_TOOLS.has(request.tool) &&
       request.toolInstruction?.startsWith('QURAN_STUDY_KEYS_V1') === true;
     const verifiedSelection = verifiedSearch || verifiedStudy;
+    // Only structured selection of existing Ayah references is allowed.
+    if (!verifiedSelection || !['smartSearch', 'revisionPlan', 'recitationFollow', 'hifzCoach'].includes(request.tool)) {
+      throw new HttpError(403, 'Generated religious guidance is disabled. See https://www.dawateislami.net/quran');
+    }
     const config = await this.loadRuntimeConfig();
     const systemPrompt = [
       'You are an AI assistant inside a Quran study app.',
@@ -267,7 +271,6 @@ export class PublicAiService {
     }
     this.generating = true;
     let output: string;
-    let selectedStudyKey: string | undefined;
     try {
       output = await this.runProvider(config, systemPrompt, userPrompt, responseFormat, verifiedStudy ? 160 : 96);
     } catch (_) {
@@ -300,14 +303,8 @@ export class PublicAiService {
         throw new HttpError(503, invalidSelectionMessage);
       }
       output = JSON.stringify({ matches });
-      if (verifiedStudy) selectedStudyKey = matches[0] as string | undefined;
     }
     this.verifyMarkedArabicQuotations(output, trimmedContext);
-    const sourceNotes = selectedStudyKey &&
-      (request.tool === 'tafsirAssistant' || request.tool === 'tajweedTutor')
-      ? await this.loadStudySourceNotes(request.tool, selectedStudyKey)
-      : undefined;
-
     return {
       configured: true,
       output: output.trim(),
@@ -318,132 +315,7 @@ export class PublicAiService {
       endpoint: config.endpoint,
       statusLabel: config.statusLabel,
       usedOnlineModel: true,
-      ...(sourceNotes ? { sourceNotes } : {}),
     };
-  }
-
-  private async loadStudySourceNotes(tool: string, verseKey: string): Promise<string[]> {
-    return this.cache.getOrSet(`public-ai:study-source:${tool}:${verseKey}`, 300_000, async () => {
-      const tafsir = tool === 'tafsirAssistant';
-      const sourceUrl = tafsir
-        ? `https://quran.com/en/${verseKey}/tafsirs/en-tafisr-ibn-kathir`
-        : `https://quran.com/${verseKey}`;
-      try {
-        const payload = await this.getStudySourceJson(tafsir
-          ? `https://api.quran.com/api/v4/tafsirs/169/by_ayah/${verseKey}`
-          : `https://api.quran.com/api/v4/verses/by_key/${verseKey}?fields=text_uthmani_tajweed`) as Record<string, unknown>;
-        if (tafsir) {
-          const value = payload?.tafsir as Record<string, unknown> | undefined;
-          if (!value || value.resource_id !== 169 || !value.verses ||
-              typeof value.verses !== 'object' || Array.isArray(value.verses) ||
-              !Object.prototype.hasOwnProperty.call(value.verses, verseKey) || typeof value.text !== 'string') {
-            throw new Error('Tafsir source did not match the requested Ayah.');
-          }
-          const excerpt = this.studySourceText(value.text, 1000);
-          if (!excerpt) throw new Error('Tafsir source contained no readable excerpt.');
-          return [`Ibn Kathir (Abridged), Quran.com resource 169, Ayah ${verseKey}. Publisher excerpt, not an AI paraphrase:\n${excerpt}\nSource: ${sourceUrl}`];
-        }
-        const verse = payload?.verse as Record<string, unknown> | undefined;
-        if (!verse || verse.verse_key !== verseKey || typeof verse.text_uthmani_tajweed !== 'string') {
-          throw new Error('Tajweed source did not match the requested Ayah.');
-        }
-        const allowed = new Set([
-          'ham_wasl', 'slnt', 'laam_shamsiyah', 'madda_normal',
-          'madda_permissible', 'madda_necessary', 'madda_obligatory',
-          'qalaqah', 'ghunnah', 'ikhfa', 'ikhafa', 'ikhfa_shafawi',
-          'ikhafa_shafawi', 'iqlab', 'idgham_shafawi', 'idgham_ghunnah',
-          'idgham_wo_ghunnah', 'idgham_mutajanisayn', 'idgham_mutaqaribayn',
-        ]);
-        const annotations: string[] = [];
-        const seen = new Set<string>();
-        for (const match of verse.text_uthmani_tajweed.matchAll(/<tajweed\b([^>]*)>([\s\S]*?)<\/tajweed>/gi)) {
-          const rule = /(?:^|\s)class\s*=\s*(?:"([a-z_]+)"|'([a-z_]+)'|([a-z_]+)(?=\s|$))/i.exec(match[1]);
-          const name = rule?.[1] ?? rule?.[2] ?? rule?.[3] ?? '';
-          const segment = this.studySourceText(match[2], 80);
-          if (!allowed.has(name) || seen.has(name) || !segment || /<tajweed\b/i.test(match[2])) continue;
-          seen.add(name);
-          annotations.push(`${name.replace(/_/g, ' ')} — source-marked segment: ${segment}`);
-          if (annotations.length === 3) break;
-        }
-        return [
-          `Quran.com Tajweed source annotations for Ayah ${verseKey}; text-based examples, not a pronunciation assessment.${annotations.length === 0 ? ' No supported annotations were returned.' : ''}\nSource: ${sourceUrl}`,
-          ...annotations,
-        ];
-      } catch (_) {
-        return [`${tafsir ? 'Ibn Kathir tafsir' : 'Quran.com Tajweed annotations'} for Ayah ${verseKey} are temporarily unavailable. No source content was fabricated. Read the publisher source: ${sourceUrl}`];
-      }
-    });
-  }
-
-  private studySourceText(html: string, limit: number): string {
-    const entities: Record<string, string> = {
-      amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
-      ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
-    };
-    const text = html.replace(/&#(x[0-9a-f]+|\d+);/gi, (_, encoded: string) => {
-      const code = encoded[0].toLowerCase() === 'x' ? parseInt(encoded.slice(1), 16) : Number(encoded);
-      return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
-        ? String.fromCodePoint(code) : '';
-    }).replace(/&([a-z]+);/gi, (entity: string, name: string) => entities[name.toLowerCase()] ?? entity)
-      .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-      .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-    if (text.length <= limit) return text;
-    const boundary = text.lastIndexOf(' ', limit - 1);
-    return boundary > 0 ? `${text.slice(0, boundary).trimEnd()}…` : '';
-  }
-
-  private getStudySourceJson(urlString: string): Promise<unknown> {
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      let deadline: ReturnType<typeof setTimeout> | undefined;
-      const finish = (error: Error | null, value?: unknown) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(deadline);
-        if (error) reject(error);
-        else resolve(value);
-      };
-      const request = https.get(urlString, {
-        agent: HTTPS_KEEP_ALIVE_AGENT,
-        headers: { Accept: 'application/json' },
-      }, (response) => {
-        if (response.statusCode !== 200) {
-          response.destroy();
-          request.destroy();
-          finish(new Error('Publisher source was unavailable.'));
-          return;
-        }
-        const chunks: Buffer[] = [];
-        let received = 0;
-        response.on('data', (chunk: Buffer | string) => {
-          if (settled) return;
-          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          received += buffer.length;
-          if (received > 1048576) {
-            response.destroy();
-            request.destroy();
-            finish(new Error('Publisher source exceeded its limit.'));
-            return;
-          }
-          chunks.push(buffer);
-        });
-        response.on('error', (error) => finish(error));
-        response.on('aborted', () => finish(new Error('Publisher source was interrupted.')));
-        response.on('end', () => {
-          if (settled) return;
-          try {
-            finish(null, JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '')));
-          } catch (_) {
-            finish(new Error('Publisher source returned invalid JSON.'));
-          }
-        });
-      });
-      request.on('error', (error) => finish(error));
-      deadline = setTimeout(() => {
-        request.destroy();
-        finish(new Error('Publisher source timed out.'));
-      }, 5000);
-    });
   }
 
   private async runProvider(

@@ -1,4 +1,5 @@
 import './env.js';
+import { startReaderSync } from './study/quran_content_sync.service.js';
 import { createVoiceTranscriptionRouter } from './voice/voice_transcription.service.js';
 import 'reflect-metadata';
 import express, {
@@ -284,6 +285,17 @@ async function bootstrap() {
 
   const apiRouter = express.Router();
   const publicRouter = express.Router();
+  const readerSync = startReaderSync();
+  publicRouter.post('/reader/content-sync', route(async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const kind = req.body?.kind;
+    if (req.body?.readerSchema !== 1 || kind !== 'audio') return res.sendStatus(400);
+    if (!readerSync) return res.sendStatus(503);
+    const state = await readerSync.audio.current();
+    if (!state) return res.sendStatus(503);
+    if (req.body.version === state.version) return res.status(204).end();
+    return res.json({ readerSchema: 1, kind, version: state.version, data: state.data });
+  }));
   const ustadRouter = express.Router();
   ustadRouter.use((req, res, next) => {
     usersService.readerAccounts.authorizeFeature(req.get('X-Reader-Device-Id'), getBearerToken(req) ?? undefined)

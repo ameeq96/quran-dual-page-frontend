@@ -2,7 +2,7 @@ import * as https from 'https';
 
 export const QF_DEFAULT_SCOPES = ['content.quran.read', 'content.translations.read', 'content.metadata.read', 'content.sync.read'] as const;
 export const QF_RESOURCE_GROUPS = ['quran_core', 'mushafs', 'translations', 'word_by_word_translations', 'word_by_word_transliterations'] as const;
-export type QfResourceGroup = typeof QF_RESOURCE_GROUPS[number];
+export type QfResourceGroup = typeof QF_RESOURCE_GROUPS[number] | 'chapter_recitations';
 export type QfEnvironment = 'prelive' | 'production';
 export type QfErrorCode = 'QF_NOT_CONFIGURED' | 'QF_CONFIG_INVALID' | 'QF_SCOPE_REJECTED' | 'QF_AUTH_REJECTED' |
   'QF_PERMISSION_DENIED' | 'QF_RATE_LIMITED' | 'QF_UPSTREAM_UNAVAILABLE' | 'QF_TRANSPORT_FAILED' | 'QF_TIMEOUT' |
@@ -70,7 +70,7 @@ const requestHttps: QfTransport = input => new Promise((resolve, reject) => {
 });
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const integer = (value: unknown, minimum = 1): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
-const group = (value: unknown): value is QfResourceGroup => typeof value === 'string' && (QF_RESOURCE_GROUPS as readonly string[]).includes(value);
+const group = (value: unknown): value is QfResourceGroup => value === 'chapter_recitations' || typeof value === 'string' && (QF_RESOURCE_GROUPS as readonly string[]).includes(value);
 function json(response: QfResponse): Record<string, unknown> {
   if (!/^application\/json(?:\s*;|$)/i.test(header(response.headers, 'content-type'))) throw new QuranFoundationError('QF_MALFORMED_RESPONSE');
   try { const value: unknown = JSON.parse(response.body.toString()); if (isObject(value)) return value; } catch {}
